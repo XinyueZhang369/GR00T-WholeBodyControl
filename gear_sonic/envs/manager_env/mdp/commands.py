@@ -169,16 +169,50 @@ class TrackingCommand(CommandTerm):
             device=self.device,
         )
 
-        isaac_lab_joints = env.cfg.isaaclab_to_mujoco_mapping["isaaclab_joints"]
+        robot_mapping = env.cfg.isaaclab_to_mujoco_mapping
+        isaac_lab_joints = list(robot_mapping["isaaclab_joints"])
+        mujoco_bodies = robot_mapping.get("mujoco_bodies")
+        if mujoco_bodies is None:
+            self.isaaclab_to_mujoco_dof = robot_mapping["isaaclab_to_mujoco_dof"]
+            self.mujoco_to_isaaclab_dof = robot_mapping["mujoco_to_isaaclab_dof"]
+            self.isaaclab_to_mujoco_body = robot_mapping["isaaclab_to_mujoco_body"]
+            self.mujoco_to_isaaclab_body = robot_mapping["mujoco_to_isaaclab_body"]
+        else:
+            # H1 declares a named MuJoCo body order. Recompute the Isaac Lab
+            # permutations from the imported articulation so a converter-order
+            # change cannot silently scramble actions or reference motions.
+            isaac_lab_joints = list(self.robot.body_names)
+            if len(isaac_lab_joints) != len(mujoco_bodies) or set(isaac_lab_joints) != set(
+                mujoco_bodies
+            ):
+                raise ValueError(
+                    "Isaac Lab H1 bodies do not match the H1 MJCF bodies. "
+                    f"Isaac Lab: {isaac_lab_joints}; MuJoCo: {mujoco_bodies}"
+                )
+            self.isaaclab_to_mujoco_dof = [
+                isaac_lab_joints[1:].index(name) for name in mujoco_bodies[1:]
+            ]
+            self.mujoco_to_isaaclab_dof = [0] * len(self.isaaclab_to_mujoco_dof)
+            for output_index, input_index in enumerate(self.isaaclab_to_mujoco_dof):
+                self.mujoco_to_isaaclab_dof[input_index] = output_index
+            self.isaaclab_to_mujoco_body = [
+                isaac_lab_joints.index(name) for name in mujoco_bodies
+            ]
+            self.mujoco_to_isaaclab_body = [0] * len(self.isaaclab_to_mujoco_body)
+            for output_index, input_index in enumerate(self.isaaclab_to_mujoco_body):
+                self.mujoco_to_isaaclab_body[input_index] = output_index
 
-        self.isaaclab_to_mujoco_dof = env.cfg.isaaclab_to_mujoco_mapping["isaaclab_to_mujoco_dof"]
-        self.mujoco_to_isaaclab_dof = env.cfg.isaaclab_to_mujoco_mapping["mujoco_to_isaaclab_dof"]
-        self.lower_joint_indices_mujoco = list(range(12))
+        # G1/H2 use the first 12 MJCF DOFs for two six-DOF legs, while
+        # original H1 has two five-DOF legs. Keep this embodiment-specific
+        # instead of accidentally feeding H1 torso/arm joints to teleop.
+        self.lower_joint_indices_mujoco = list(
+            robot_mapping.get(
+                "lower_joint_indices_mujoco", range(12)
+            )
+        )
         self.lower_joint_isaaclab_indices = [
             self.isaaclab_to_mujoco_dof[i] for i in self.lower_joint_indices_mujoco
         ]
-        self.isaaclab_to_mujoco_body = env.cfg.isaaclab_to_mujoco_mapping["isaaclab_to_mujoco_body"]
-        self.mujoco_to_isaaclab_body = env.cfg.isaaclab_to_mujoco_mapping["mujoco_to_isaaclab_body"]
         self.running_ref_root_height = torch.zeros(
             self.num_envs, dtype=torch.float, device=self.device
         )
@@ -584,6 +618,7 @@ class TrackingCommand(CommandTerm):
         Expected keys in motion_lib_cfg:
             num_future_frames: Number of future reference frames.
             dt_future_ref_frames: Time delta between future reference frames (seconds).
+            robot_type: Embodiment key used to select the order converter.
         """
         inst = object.__new__(cls)
         inst._offline = True  # noqa: SLF001
@@ -613,7 +648,10 @@ class TrackingCommand(CommandTerm):
         # Inject body/DOF mapping into motion_lib_cfg so motion_lib handles
         # body reordering and xyzw→wxyz quaternion conversion at load time.
 
-        isaaclab_to_mujoco_mapping = order_converter.G1Converter().get_isaaclab_to_mujoco_mapping()
+        robot_type = motion_lib_cfg.get("robot_type", "g1_model_12_dex")
+        isaaclab_to_mujoco_mapping = order_converter.get_converter(
+            robot_type
+        ).get_isaaclab_to_mujoco_mapping()
         motion_lib_cfg.update(
             {
                 "mujoco_to_isaaclab_body": isaaclab_to_mujoco_mapping["mujoco_to_isaaclab_body"],
@@ -669,7 +707,9 @@ class TrackingCommand(CommandTerm):
         if isaaclab_to_mujoco_mapping is not None:
             inst.isaaclab_to_mujoco_dof = isaaclab_to_mujoco_mapping["isaaclab_to_mujoco_dof"]
             inst.mujoco_to_isaaclab_dof = isaaclab_to_mujoco_mapping["mujoco_to_isaaclab_dof"]
-        inst.lower_joint_indices_mujoco = list(range(12))
+        inst.lower_joint_indices_mujoco = list(
+            motion_lib_cfg.get("lower_joint_indices_mujoco", range(12))
+        )
         if hasattr(inst, "isaaclab_to_mujoco_dof"):
             inst.lower_joint_isaaclab_indices = [
                 inst.isaaclab_to_mujoco_dof[i] for i in inst.lower_joint_indices_mujoco
@@ -3387,16 +3427,18 @@ class TrackingCommand(CommandTerm):
         self.goal_pos_visualizer.visualize(self.body_pos_w.view(-1, 3))
 
         if hasattr(self, "feet_contact_goal_visualizers"):
-            for i in range(len(self.cfg.body_names)):
-                if self.cfg.body_names[i] == "left_ankle_roll_link":
-                    self.feet_contact_goal_visualizers[0].visualize(
-                        translations=self.body_pos_relative_w[:, i],
-                        marker_indices=self.feet_l.int().reshape(-1),
-                    )
-                if self.cfg.body_names[i] == "right_ankle_roll_link":
-                    self.feet_contact_goal_visualizers[1].visualize(
-                        translations=self.body_pos_relative_w[:, i],
-                        marker_indices=self.feet_r.int().reshape(-1),
+            # Do not assume G1's ankle-roll link names: new embodiments define
+            # their own left/right foot bodies in the motion command config.
+            for foot_name, visualizer, contact in zip(
+                self.cfg.feet_body_names,
+                self.feet_contact_goal_visualizers,
+                [self.feet_l, self.feet_r],
+            ):
+                if foot_name in self.cfg.body_names:
+                    body_index = self.cfg.body_names.index(foot_name)
+                    visualizer.visualize(
+                        translations=self.body_pos_relative_w[:, body_index],
+                        marker_indices=contact.int().reshape(-1),
                     )
 
         if self.cfg.use_height_map:

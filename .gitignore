@@ -207,6 +207,15 @@ teleop_vids/
 *.code-workspace
 # Motion/training data (large local datasets, not tracked in git)
 data/
+# Robot-description assets are source files, not downloaded training data.
+!gear_sonic/data/
+!gear_sonic/data/assets/
+!gear_sonic/data/assets/robot_description/
+!gear_sonic/data/assets/robot_description/urdf/
+!gear_sonic/data/assets/robot_description/urdf/h1/
+!gear_sonic/data/assets/robot_description/urdf/h1/**
+!gear_sonic/data/assets/robot_description/mjcf/
+!gear_sonic/data/assets/robot_description/mjcf/h1.xml
 bones_seed_smpl/
 sonic_release/
 # Training output logs

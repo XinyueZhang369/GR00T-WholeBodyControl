@@ -1,0 +1,193 @@
+# @package _global_
+# Original Unitree H1 (19-DOF, no hands) SONIC training scaffold.
+#
+# This is intentionally separate from H1-2 and h1_with_hand. Its motion PKLs
+# must contain 19 H1 DOFs in h1.xml MuJoCo order and use the body names below.
+
+defaults:
+  - /algo: ppo_im_phc
+  - /manager_env: base_env
+  - /callbacks/read_eval
+  - /callbacks/im_resample
+  - /aux_losses: universal_token/g1_recon_and_all_latent
+  - override /trainer: trl_ppo_aux
+  - override /actor_critic: universal_token/all_mlp_v1
+  - override /manager_env/observations/tokenizer: unitoken_all_noz_h1
+  - override /manager_env/observations/policy: local_dir_hist
+  - override /manager_env/observations/critic: privileged_mf_hist
+  - override /manager_env/events: tracking/level0_4
+  - override /manager_env/terminations: tracking/base_adaptive_strict_ori_foot_xyz
+  - override /manager_env/rewards: tracking/base_5point_local_feet_acc
+
+use_manager_env: true
+
+exp_base: ${hydra:runtime.choices.exp}
+exp_var: h1
+experiment_name: ${exp_base}_${exp_var}
+experiment_dir: ${base_dir}/${project_name}/${experiment_name}-${timestamp}
+
+num_envs: 4096
+project_name: TRL_H1_Track
+
+actor_prop_history_length: 10
+actor_actions_history_length: 10
+
+critic_prop_history_length: 10
+critic_actions_history_length: 10
+
+manager_env:
+  config:
+    robot:
+      type: h1
+    terrain_type: trimesh
+
+  commands:
+    motion:
+      # H1 has one torso joint, not the G1/H2 three-axis waist.
+      waist_joints: ["torso_joint"]
+      feet_body_names: ["left_ankle_link", "right_ankle_link"]
+      left_eef_deps:
+        [
+          "left_shoulder_pitch_joint",
+          "left_shoulder_roll_joint",
+          "left_shoulder_yaw_joint",
+          "left_elbow_joint",
+        ]
+      right_eef_deps:
+        [
+          "right_shoulder_pitch_joint",
+          "right_shoulder_roll_joint",
+          "right_shoulder_yaw_joint",
+          "right_elbow_joint",
+        ]
+
+      anchor_body: "pelvis"
+      # The original H1 has no wrist body. The offset places a virtual hand at
+      # the end of each elbow/forearm link for three-point teleop tracking.
+      vr_3point_body: ["left_elbow_link", "right_elbow_link", "torso_link"]
+      vr_3point_body_offset:
+        [[0.28, 0.0, -0.015], [0.28, 0.0, -0.015], [0.05, 0.0, 0.65]]
+      reward_point_body:
+        [
+          "pelvis",
+          "left_elbow_link",
+          "right_elbow_link",
+          "left_ankle_link",
+          "right_ankle_link",
+        ]
+      reward_point_body_offset:
+        [[0.0, 0.0, 0.0], [0.28, 0.0, -0.015], [0.28, 0.0, -0.015],
+         [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+      body_names:
+        [
+          "pelvis",
+          "left_hip_roll_link",
+          "left_knee_link",
+          "left_ankle_link",
+          "right_hip_roll_link",
+          "right_knee_link",
+          "right_ankle_link",
+          "torso_link",
+          "left_shoulder_roll_link",
+          "left_elbow_link",
+          "right_shoulder_roll_link",
+          "right_elbow_link",
+        ]
+
+      num_future_frames: 10
+      dt_future_ref_frames: 0.1
+      smpl_num_future_frames: 10
+      smpl_dt_future_ref_frames: 0.02
+
+      # Start without G1-specific upper-body/wrist augmentation. Enable only
+      # after H1-retargeted data and the corresponding augmentation are tested.
+      cat_upper_body_poses: false
+      freeze_frame_aug: false
+      randomize_wrist_poses: false
+      teleop_sample_prob_when_smpl: 0.5
+
+      motion_lib_cfg:
+        robot_type: h1
+        lower_joint_indices_mujoco: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        # MotionLib detects contacts before it converts MuJoCo body data into
+        # Isaac Lab order. In h1.xml the ankle links are bodies 5 and 10.
+        left_foot_body_idx: [5]
+        right_foot_body_idx: [10]
+        adaptive_sampling:
+          adp_samp_failure_rate_max_over_mean: 200
+        motion_file: null
+        smpl_motion_file: dummy
+        smpl_y_up: true
+        asset:
+          assetFileName: "h1.xml"
+
+  terminations:
+    ee_body_pos:
+      params:
+        body_names:
+          [
+            "left_ankle_link",
+            "right_ankle_link",
+            "left_elbow_link",
+            "right_elbow_link",
+          ]
+    foot_pos_xyz:
+      params:
+        body_names: ["left_ankle_link", "right_ankle_link"]
+
+  rewards:
+    anti_shake_ang_vel:
+      params:
+        body_names: ["left_elbow_link", "right_elbow_link", "torso_link"]
+    undesired_contacts:
+      params:
+        sensor_cfg:
+          body_names:
+            - "^(?!left_ankle_link$)(?!right_ankle_link$)(?!left_elbow_link$)(?!right_elbow_link$).+$"
+    feet_acc:
+      weight: -2.5e-6
+
+  events:
+    randomize_rigid_body_mass:
+      params:
+        asset_cfg:
+          body_names: ".*elbow.*|torso_link"
+
+algo:
+  config:
+    empty_cache_every_n_ppo_epoch: -1
+    num_steps_per_env: 24
+    use_clampped_std: true
+    std_clamp_min: 0.001
+    std_clamp_max: 0.5
+    max_grad_norm: 0.1
+    actor:
+      backbone:
+        reencode_smpl_g1_recon: true
+        encoders:
+          g1:
+            inputs: ["command_multi_future_nonflat", "motion_anchor_ori_b_mf_nonflat"]
+          teleop:
+            inputs:
+              [
+                "command_multi_future_lower_body",
+                "vr_3point_local_target",
+                "vr_3point_local_orn_target",
+                "motion_anchor_ori_b",
+              ]
+          smpl:
+            inputs:
+              [
+                "smpl_joints_multi_future_local_nonflat",
+                "smpl_root_ori_b_multi_future",
+                "joint_pos_multi_future_terminal_arms_for_smpl",
+              ]
+        decoders:
+          g1_kin:
+            outputs: ["command_multi_future_nonflat", "motion_anchor_ori_b_mf_nonflat"]
+
+    critic:
+      backbone:
+        module_config_dict:
+          layer_config:
+            hidden_dims: [2048, 2048, 1024, 1024, 512, 512]

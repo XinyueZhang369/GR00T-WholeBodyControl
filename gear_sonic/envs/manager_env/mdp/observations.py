@@ -1588,6 +1588,28 @@ def joint_pos_multi_future_select_joints_for_smpl(  # noqa: F811
     return joint_pos_selected
 
 
+def joint_pos_multi_future_select_joint_names_for_smpl(
+    env: ManagerBasedEnv, command_name: str, joint_names: list[str]
+) -> torch.Tensor:
+    """Select SMPL-aligned reference joints by Isaac Lab joint name.
+
+    Unlike the legacy wrist feature, this avoids embodiment-specific hard-coded
+    DOF indices. The motion library has already reordered its output into the
+    articulation's Isaac Lab order when this observation is evaluated.
+    """
+    command: commands.TrackingCommand = env.command_manager.get_term(command_name)
+    missing_joint_names = [name for name in joint_names if name not in command.robot.joint_names]
+    if missing_joint_names:
+        raise ValueError(
+            f"Unknown joint names for {command_name}: {missing_joint_names}. "
+            f"Available joints: {command.robot.joint_names}"
+        )
+    joint_indices = [command.robot.joint_names.index(name) for name in joint_names]
+    joint_pos = command.joint_pos_multi_future_for_smpl
+    joint_pos_reshaped = joint_pos.view(env.num_envs, command.smpl_num_future_frames, -1)
+    return joint_pos_reshaped[..., joint_indices]
+
+
 def smpl_elbow_wrist_pose_multi_future(env: ManagerBasedEnv, command_name: str) -> torch.Tensor:
     """Extract SMPL elbow and wrist joint poses for multiple future frames.
 

@@ -1,0 +1,16 @@
+joint_pos_multi_future_terminal_arms_for_smpl:
+  _target_: isaaclab.managers.ObservationTermCfg
+  func: gear_sonic.envs.manager_env.mdp:joint_pos_multi_future_select_joint_names_for_smpl
+  params:
+    command_name: "motion"
+    # Original H1 has four arm joints per side and no wrist joints. Use names
+    # rather than G1's fixed indices so this remains correct after URDF import.
+    joint_names:
+      - "left_shoulder_pitch_joint"
+      - "left_shoulder_roll_joint"
+      - "left_shoulder_yaw_joint"
+      - "left_elbow_joint"
+      - "right_shoulder_pitch_joint"
+      - "right_shoulder_roll_joint"
+      - "right_shoulder_yaw_joint"
+      - "right_elbow_joint"

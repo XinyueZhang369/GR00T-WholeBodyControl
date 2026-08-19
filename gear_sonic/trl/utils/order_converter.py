@@ -93,6 +93,48 @@ class IsaacLabMuJoCoConverter(ABC):
         """Number of actuated DOFs (excluding root)."""
         return len(self.DOF_MAPPINGS[(self.VALID_DOF_ORDERS[0], self.VALID_DOF_ORDERS[1])])
 
+    @property
+    def isaaclab_to_mujoco_dof(self):
+        """DOF reorder indices: Isaac Lab to MuJoCo."""
+        return self.DOF_MAPPINGS[("isaaclab", "mujoco")]
+
+    @property
+    def mujoco_to_isaaclab_dof(self):
+        """DOF reorder indices: MuJoCo to Isaac Lab."""
+        return self.DOF_MAPPINGS[("mujoco", "isaaclab")]
+
+    @property
+    def isaaclab_to_mujoco_body(self):
+        """Body reorder indices: Isaac Lab to MuJoCo."""
+        return self.BODY_MAPPINGS[("isaaclab", "mujoco")]
+
+    @property
+    def mujoco_to_isaaclab_body(self):
+        """Body reorder indices: MuJoCo to Isaac Lab."""
+        return self.BODY_MAPPINGS[("mujoco", "isaaclab")]
+
+    @property
+    def vr_3points_mujoco_indices(self):
+        """Indices of the tracked torso and terminal arm bodies in MuJoCo order."""
+        mujoco_body_names = [self.JOINT_NAMES[i] for i in self.isaaclab_to_mujoco_body]
+        return [mujoco_body_names.index(name) for name in self.VR_3POINTS_BODY_NAMES]
+
+    @property
+    def foot_mujoco_indices(self):
+        """Indices of the tracked feet in MuJoCo order."""
+        mujoco_body_names = [self.JOINT_NAMES[i] for i in self.isaaclab_to_mujoco_body]
+        return [mujoco_body_names.index(name) for name in self.FOOT_BODY_NAMES]
+
+    def get_isaaclab_to_mujoco_mapping(self):
+        """Return the body and DOF reordering metadata for this robot."""
+        return {
+            "isaaclab_joints": self.JOINT_NAMES,
+            "isaaclab_to_mujoco_dof": self.isaaclab_to_mujoco_dof,
+            "mujoco_to_isaaclab_dof": self.mujoco_to_isaaclab_dof,
+            "isaaclab_to_mujoco_body": self.isaaclab_to_mujoco_body,
+            "mujoco_to_isaaclab_body": self.mujoco_to_isaaclab_body,
+        }
+
 
 class G1Converter(IsaacLabMuJoCoConverter):
     """G1 ordering converter.
@@ -200,6 +242,49 @@ class H2Converter(IsaacLabMuJoCoConverter):
 
     VR_3POINTS_BODY_NAMES = ["torso_link", "left_wrist_pitch_link", "right_wrist_pitch_link"]
     FOOT_BODY_NAMES = ["left_ankle_roll_link", "right_ankle_roll_link"]
+
+
+class H1Converter(IsaacLabMuJoCoConverter):
+    """Original Unitree H1 joint/body order converter."""
+
+    def __init__(self):
+        from gear_sonic.envs.manager_env.robots.h1 import (
+            H1_ISAACLAB_JOINTS,
+            H1_ISAACLAB_TO_MUJOCO_BODY,
+            H1_ISAACLAB_TO_MUJOCO_DOF,
+            H1_MUJOCO_TO_ISAACLAB_BODY,
+            H1_MUJOCO_TO_ISAACLAB_DOF,
+        )
+
+        self.JOINT_NAMES = H1_ISAACLAB_JOINTS
+        self.DOF_MAPPINGS = {
+            ("isaaclab", "mujoco"): H1_ISAACLAB_TO_MUJOCO_DOF,
+            ("mujoco", "isaaclab"): H1_MUJOCO_TO_ISAACLAB_DOF,
+        }
+        self.BODY_MAPPINGS = {
+            ("isaaclab", "mujoco"): H1_ISAACLAB_TO_MUJOCO_BODY,
+            ("mujoco", "isaaclab"): H1_MUJOCO_TO_ISAACLAB_BODY,
+        }
+
+    VR_3POINTS_BODY_NAMES = ["torso_link", "left_elbow_link", "right_elbow_link"]
+    FOOT_BODY_NAMES = ["left_ankle_link", "right_ankle_link"]
+
+
+def get_converter(robot_type: str) -> IsaacLabMuJoCoConverter:
+    """Create the order converter registered for an embodiment type."""
+    converters = {
+        "g1": G1Converter,
+        "g1_model_12_dex": G1Converter,
+        "h1": H1Converter,
+        "h2": H2Converter,
+    }
+    try:
+        return converters[robot_type]()
+    except KeyError as exc:
+        supported = ", ".join(sorted(converters))
+        raise ValueError(
+            f"Unsupported robot_type={robot_type!r}; expected one of: {supported}."
+        ) from exc
 
 
 def load_qpos_from_csv(csv_path: str) -> torch.Tensor:
